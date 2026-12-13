@@ -10,7 +10,7 @@
   :root{
     --bg:#14161a; --surface:#1e2128; --surface2:#262a33;
     --text:#f2f0ea; --muted:#8b8f98; --line:#31353f;
-    --amber:#f5b942; --green:#6fbf8b; --red:#d96b6b;
+    --amber:#f5b942; --green:#6fbf8b; --red:#d96b6b; --blue:#8fb4e6;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
   body{margin:0; background:var(--bg); color:var(--text);
@@ -58,10 +58,21 @@
   .chip.none{background:rgba(217,107,107,.12); color:var(--red)}
   .chip.wish{background:rgba(245,185,66,.14); color:var(--amber)}
   .chip.watch{background:rgba(111,191,139,.12); color:var(--green)}
+  .chip.tag{background:rgba(143,180,230,.13); color:var(--blue)}
   .iconbtn{background:var(--surface2); border:1px solid var(--line); color:var(--text);
         border-radius:10px; width:38px; height:38px; font-size:16px; cursor:pointer; flex-shrink:0}
   .stack{display:flex; flex-direction:column; gap:6px}
   .num{font:800 14px 'Outfit'; color:var(--amber); text-align:center; line-height:1}
+
+  /* ---------- tag editor (add + detail sheets) ---------- */
+  .tagblock{padding:12px 0; border-bottom:1px solid var(--line)}
+  .tagblock .lbl{margin-bottom:8px}
+  .tagedit .chips{gap:6px; margin-top:0}
+  .tagedit .chip{font-size:13px; padding:6px 12px; cursor:pointer}
+  .tagedit .chip.tag b{font-weight:600; margin-left:4px; opacity:.75}
+  .tagedit .chip.sugg{background:var(--surface2); color:var(--muted); border:1px dashed var(--line)}
+  .tagedit .none{color:var(--muted); font-size:13px; font-weight:300}
+  .tagedit .slbl{color:var(--muted); font-size:12px; font-weight:300; margin:10px 0 6px}
 
   /* ---------- drag & drop (Watch Next) ---------- */
   /* Number sits ABOVE the grip in one narrow column, so the poster and title
@@ -83,6 +94,9 @@
   .filters button{border:1px solid var(--line); background:var(--surface); color:var(--muted);
         border-radius:99px; padding:7px 14px; font:600 12.5px 'Outfit'; white-space:nowrap; cursor:pointer}
   .filters button.on{background:var(--amber); border-color:var(--amber); color:#14161a}
+  .filters button.tagf.on{background:var(--blue); border-color:var(--blue); color:#14161a}
+  .filters button .cnt{font-weight:400; opacity:.7; margin-left:3px}
+  .filters button.match{border-style:dashed; color:var(--blue)}
   .empty{text-align:center; color:var(--muted); padding:48px 20px; font-weight:300}
   .empty .big{font-size:34px; margin-bottom:8px}
   .tiles{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px}
@@ -144,7 +158,7 @@
 </div>
 
 <div class="screen" id="collection">
-  <input type="text" id="filterText" placeholder="Search your shelf…" oninput="renderCollection()">
+  <input type="text" id="filterText" placeholder="Search titles or tags…" oninput="renderCollection()">
   <div class="filters">
     <button class="on" data-f="all" onclick="setFilter(this)">All</button>
     <button data-f="owned" onclick="setFilter(this)">Owned</button>
@@ -165,6 +179,8 @@
     <button data-fmt="DVD" onclick="setFmtFilter(this)">DVD</button>
     <button data-fmt="Digital" onclick="setFmtFilter(this)">Digital</button>
   </div>
+  <!-- Tag row: built from whatever tags exist. Tap several to narrow down. -->
+  <div class="filters" id="tagFilters" style="display:none"></div>
   <div id="collList"></div>
 </div>
 
@@ -204,6 +220,7 @@
 <script>
 let scanner=null, scanning=false, items=[], filter='all', typeFilter='all', fmtFilter='all', pendingBarcode='', pendingMeta=null;
 let queueTypeFilter='all';
+let tagFilter=[], tagMatch='all';   // selected tags; 'all' = must have every one, 'any' = at least one
 let API_URL='', API_SECRET='';
 
 /* ---------- setup / config (stored on device) ---------- */
@@ -351,6 +368,7 @@ function openAddSheet(r, opts){
   const say = (m,c)=> src==='queue' ? setQueueStatus(m,c) : setStatus(m,c);
   const owned = !!pendingBarcode;                    // a scanned disc is one you hold
   const wantWatch = src==='queue';                   // Watch Next implies "plan to watch"
+  let addTags=[];
   const scannedFmt = pendingMeta ? normalizeFormat_(pendingMeta.format) : '';
   openSheet(
     '<h3>'+esc(r.title)+' <span style="color:var(--muted);font-weight:300">'+(r.year||'')+'</span></h3>'+
@@ -358,16 +376,18 @@ function openAddSheet(r, opts){
     '<div class="optrow"><span>I own this</span><div class="toggle'+(owned?' on':'')+'" id="ownTgl" onclick="this.classList.toggle(\'on\')"></div></div>'+
     '<div class="optrow"><span>Wishlist <span style="color:var(--muted);font-weight:300;font-size:12px">(want to buy)</span></span><div class="toggle" id="wishTgl" onclick="this.classList.toggle(\'on\')"></div></div>'+
     '<div class="optrow"><span>Watchlist <span style="color:var(--muted);font-weight:300;font-size:12px">(plan to watch)</span></span><div class="toggle'+(wantWatch?' on':'')+'" id="watchTgl" onclick="this.classList.toggle(\'on\')"></div></div>'+
+    '<div class="tagblock"><div class="lbl">Tags</div><div id="aTags"></div></div>'+
     '<div class="optrow" style="border:none"><span style="margin-right:10px">Format</span>'+
     '<select id="fmtSel">'+fmtOptions_(scannedFmt)+'</select></div>'+
     '<button class="btn btn-amber" id="addBtn">Add to shelf</button>');
+  tagEditor_('aTags', [], t=>{ addTags=t; });
   document.getElementById('addBtn').onclick=()=>{
     const item={id:r.id,type:r.type,title:r.title,year:r.year,poster:r.poster,
       owned:document.getElementById('ownTgl').classList.contains('on'),
       wishlist:document.getElementById('wishTgl').classList.contains('on'),
       watchlist:document.getElementById('watchTgl').classList.contains('on'),
       format:document.getElementById('fmtSel').value, barcode:pendingBarcode,
-      meta:pendingMeta};
+      meta:pendingMeta, tags:addTags};
     document.getElementById('addBtn').textContent='Adding…';
     api('addItem',{item:item}).then(res=>{
       closeSheet();
@@ -382,6 +402,71 @@ function openAddSheet(r, opts){
       loadCollection();
     }).catch(e=>{ closeSheet(); say('Add failed: '+(e && e.message ? e.message : e),'err'); });
   };
+}
+
+/* ---------- Tags ----------
+   A title can have any number of tags. They live in one comma-separated cell
+   (col T), so commas can't be part of a tag name. Matching is case-insensitive,
+   and typing "christmas" when "Christmas" already exists reuses "Christmas".
+------------------------------------------------------------------ */
+function cleanTag_(t){ return String(t||'').replace(/,/g,' ').replace(/\s+/g,' ').trim().slice(0,40); }
+function allTags_(){
+  const map={};
+  items.forEach(i=>(i.tags||[]).forEach(t=>{
+    const k=String(t).toLowerCase();
+    if(!map[k]) map[k]={name:String(t), count:0};
+    map[k].count++;
+  }));
+  return Object.keys(map).map(k=>map[k]).sort((a,b)=>a.name.localeCompare(b.name));
+}
+function canonicalTag_(t){
+  t=cleanTag_(t); if(!t) return '';
+  const hit=allTags_().find(x=>x.name.toLowerCase()===t.toLowerCase());
+  return hit ? hit.name : t;
+}
+function hasTag_(i,t){ const k=String(t).toLowerCase(); return (i.tags||[]).some(x=>String(x).toLowerCase()===k); }
+
+// Draws an editable tag list into #boxId. onChange(newTagsArray) fires on every change.
+function tagEditor_(boxId, initial, onChange){
+  let tags=(initial||[]).slice();
+  const box=document.getElementById(boxId); if(!box) return;
+  box.className='tagedit';
+  const have=n=>tags.some(x=>x.toLowerCase()===n.toLowerCase());
+  function add(raw){
+    let changed=false;
+    String(raw||'').split(',').forEach(part=>{
+      const t=canonicalTag_(part);
+      if(t && !have(t)){ tags.push(t); changed=true; }
+    });
+    return changed;
+  }
+  function draw(focusInput){
+    const sugg=allTags_().filter(x=>!have(x.name));
+    let h='<div class="chips">';
+    if(!tags.length) h+='<span class="none">No tags yet</span>';
+    tags.forEach((t,k)=>{ h+='<span class="chip tag" data-k="'+k+'">'+esc(t)+'<b>&times;</b></span>'; });
+    h+='</div>';
+    h+='<div class="row" style="margin-top:10px"><input type="text" class="tagIn" placeholder="New tag, e.g. Christmas" autocomplete="off" enterkeyhint="done">'+
+       '<button class="iconbtn tagAdd" style="width:52px;height:48px">+</button></div>';
+    if(sugg.length){
+      h+='<div class="slbl">Tap to add an existing tag</div><div class="chips">';
+      sugg.forEach(x=>{ h+='<span class="chip sugg" data-n="'+esc(x.name)+'">+ '+esc(x.name)+'</span>'; });
+      h+='</div>';
+    }
+    box.innerHTML=h;
+    box.querySelectorAll('.chip.tag').forEach(c=>c.onclick=()=>{
+      tags.splice(Number(c.dataset.k),1); draw(); onChange(tags.slice());
+    });
+    box.querySelectorAll('.chip.sugg').forEach(c=>c.onclick=()=>{
+      if(add(c.getAttribute('data-n'))){ draw(); onChange(tags.slice()); }
+    });
+    const inp=box.querySelector('.tagIn');
+    const commit=()=>{ if(add(inp.value)){ draw(true); onChange(tags.slice()); } else inp.value=''; };
+    box.querySelector('.tagAdd').onclick=commit;
+    inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); commit(); } };
+    if(focusInput) box.querySelector('.tagIn').focus();
+  }
+  draw();
 }
 
 /* ---------- Collection ---------- */
@@ -402,9 +487,42 @@ function setFmtFilter(btn){ fmtFilter=btn.dataset.fmt;
   document.querySelectorAll('.filters button[data-fmt]').forEach(b=>b.classList.remove('on'));
   btn.classList.add('on'); renderCollection(); }
 
+// Tag row: "Any tag" clears; each tag toggles in/out of the selection.
+function toggleTagFilter(btn){
+  const t=btn.getAttribute('data-tag');
+  if(t===null){ tagFilter=[]; }
+  else {
+    const k=t.toLowerCase();
+    const at=tagFilter.findIndex(x=>x.toLowerCase()===k);
+    if(at>=0) tagFilter.splice(at,1); else tagFilter.push(t);
+  }
+  renderCollection();
+}
+function toggleTagMatch(){ tagMatch = tagMatch==='all' ? 'any' : 'all'; renderCollection(); }
+
+function renderTagFilters_(){
+  const row=document.getElementById('tagFilters'); if(!row) return;
+  const tags=allTags_();
+  // Drop selections for tags that no longer exist anywhere, or the list would
+  // silently filter to nothing with no visible chip to turn it off.
+  tagFilter=tagFilter.filter(t=>tags.some(x=>x.name.toLowerCase()===t.toLowerCase()));
+  if(!tags.length){ row.style.display='none'; row.innerHTML=''; return; }
+  const keep=row.scrollLeft;
+  let h='<button class="tagf'+(tagFilter.length?'':' on')+'" onclick="toggleTagFilter(this)">Any tag</button>';
+  if(tagFilter.length>=2){
+    h+='<button class="match" onclick="toggleTagMatch()">'+(tagMatch==='all'?'Has all':'Has any')+' &#8646;</button>';
+  }
+  tags.forEach(x=>{
+    const on=tagFilter.some(t=>t.toLowerCase()===x.name.toLowerCase());
+    h+='<button class="tagf'+(on?' on':'')+'" data-tag="'+esc(x.name)+'" onclick="toggleTagFilter(this)">'+
+       esc(x.name)+'<span class="cnt">'+x.count+'</span></button>';
+  });
+  row.innerHTML=h; row.style.display='flex'; row.scrollLeft=keep;
+}
+
 // Set filters programmatically (used when tapping an analytics tile).
 function applyFilters(f, t, fmt){
-  filter=f; typeFilter=t; fmtFilter=fmt;
+  filter=f; typeFilter=t; fmtFilter=fmt; tagFilter=[]; tagMatch='all';
   document.getElementById('filterText').value='';
   document.querySelectorAll('.filters button[data-f]').forEach(b=>b.classList.toggle('on', b.dataset.f===f));
   document.querySelectorAll('.filters button[data-t]').forEach(b=>b.classList.toggle('on', b.dataset.t===t));
@@ -420,9 +538,12 @@ function applyFilters(f, t, fmt){
 }
 
 function renderCollection(){
+  renderTagFilters_();
   const q=(document.getElementById('filterText').value||'').toLowerCase();
   const box=document.getElementById('collList'); box.innerHTML='';
-  let list=items.filter(i=>String(i.title||'').toLowerCase().includes(q));
+  // Search box matches the title OR any tag.
+  let list=items.filter(i=>String(i.title||'').toLowerCase().includes(q) ||
+                           (q && (i.tags||[]).some(t=>String(t).toLowerCase().includes(q))));
   if(filter==='owned') list=list.filter(i=>i.owned);
   if(filter==='wish') list=list.filter(i=>i.wishlist && !i.owned);
   if(filter==='watchlist') list=list.filter(i=>i.watchlist);
@@ -430,6 +551,9 @@ function renderCollection(){
   if(filter==='watched') list=list.filter(i=>i.watched);
   if(typeFilter!=='all') list=list.filter(i=>i.type===typeFilter);
   if(fmtFilter!=='all') list=list.filter(i=>i.format===fmtFilter);
+  if(tagFilter.length){
+    list=list.filter(i=> tagMatch==='any' ? tagFilter.some(t=>hasTag_(i,t)) : tagFilter.every(t=>hasTag_(i,t)));
+  }
   if(!list.length){ box.innerHTML='<div class="empty"><div class="big">&#127902;</div>Nothing matches these filters.</div>'; return; }
   list.sort((a,b)=>String(a.title||'').localeCompare(String(b.title||'')));
   list.forEach(i=>{ try{ box.appendChild(itemCard(i,false)); }catch(e){ /* skip a bad row, keep the rest */ } });
@@ -444,6 +568,9 @@ function itemCard(i, queueMode, idx){
   // Wishlist (want to buy) and Watchlist (plan to watch) are independent — show both.
   if(i.wishlist && !i.owned) chips+='<span class="chip wish">&#128176; Wishlist</span>';
   if(i.watchlist && !queueMode) chips+='<span class="chip watch">&#9654; Watchlist</span>';
+  // Tags only on Collection cards: Watch Next cards must stay a uniform height
+  // for drag-and-drop, and a wrapping row of tags would break that.
+  if(!queueMode && i.tags && i.tags.length) chips+=i.tags.map(t=>'<span class="chip tag">'+esc(t)+'</span>').join('');
   el.innerHTML=(queueMode?'<div class="qgrip"><div class="num">'+(idx+1)+'</div><div class="grip">&#8942;&#8942;</div></div>':'')+
     (i.poster?'<img src="'+i.poster+'">':'<div class="noimg">&#127916;</div>')+
     '<div class="info"><div class="t">'+esc(i.title)+'</div><div class="m">'+(i.year||'—')+
@@ -480,6 +607,7 @@ function openDetailSheet(i){
     '<div class="optrow"><span>On my wishlist <span style="color:var(--muted);font-weight:300;font-size:12px">(want to buy)</span></span><div class="toggle'+(i.wishlist?' on':'')+'" id="dWishlist"></div></div>'+
     '<div class="optrow"><span>I own this</span><div class="toggle'+(i.owned?' on':'')+'" id="dOwn"></div></div>'+
     '<div class="optrow"><span>Watched</span><div class="toggle'+(i.watched?' on':'')+'" id="dWatch"></div></div>'+
+    '<div class="tagblock"><div class="lbl">Tags</div><div id="dTags"></div></div>'+
     '<div class="optrow"><span style="margin-right:10px">Format</span>'+
     '<select id="dFmt">'+fmtOptions_(i.format||'')+'</select></div>'+
     '<div class="optrow"'+(isTv?'':' style="border:none"')+'><span style="margin-right:10px">'+
@@ -493,6 +621,8 @@ function openDetailSheet(i){
       : '')+
     '<button class="btn btn-ghost" id="dRefresh">Refresh streaming info</button>'+
     '<button class="btn btn-ghost" id="dRemove" style="color:var(--red)">Remove from shelf</button>');
+  // Each tag change saves immediately, like the toggles.
+  tagEditor_('dTags', i.tags||[], t=>push(i,{tags:t}));
   document.getElementById('dWatchlist').onclick=function(){ this.classList.toggle('on'); push(i,{watchlist:this.classList.contains('on')}); };
   document.getElementById('dWishlist').onclick=function(){ this.classList.toggle('on'); push(i,{wishlist:this.classList.contains('on')}); };
   document.getElementById('dOwn').onclick=function(){
