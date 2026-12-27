@@ -179,6 +179,8 @@
     <button data-fmt="DVD" onclick="setFmtFilter(this)">DVD</button>
     <button data-fmt="Digital" onclick="setFmtFilter(this)">Digital</button>
   </div>
+  <!-- Genre row: built from the genres on your titles. Works like the tag row. -->
+  <div class="filters" id="genreFilters" style="display:none"></div>
   <!-- Tag row: built from whatever tags exist. Tap several to narrow down. -->
   <div class="filters" id="tagFilters" style="display:none"></div>
   <div id="collList"></div>
@@ -221,6 +223,7 @@
 let scanner=null, scanning=false, items=[], filter='all', typeFilter='all', fmtFilter='all', pendingBarcode='', pendingMeta=null;
 let queueTypeFilter='all';
 let tagFilter=[], tagMatch='all';   // selected tags; 'all' = must have every one, 'any' = at least one
+let genreFilter=[], genreMatch='all';   // same idea, for genres
 let API_URL='', API_SECRET='';
 
 /* ---------- setup / config (stored on device) ---------- */
@@ -520,9 +523,60 @@ function renderTagFilters_(){
   row.innerHTML=h; row.style.display='flex'; row.scrollLeft=keep;
 }
 
+/* ---------- Genres ----------
+   Genre comes from the movie database as one text cell, e.g. "Action, Comedy".
+   "&" is part of a name ("Sci-Fi & Fantasy"), so it never splits.
+------------------------------------------------------------------ */
+function genres_(i){
+  const seen={};
+  return String(i.genre||'').split(/[,;|\/]/).map(g=>g.trim()).filter(g=>{
+    const k=g.toLowerCase();
+    if(!g || seen[k]) return false;
+    seen[k]=true; return true;
+  });
+}
+function hasGenre_(i,g){ const k=g.toLowerCase(); return genres_(i).some(x=>x.toLowerCase()===k); }
+function allGenres_(){
+  const map={};
+  items.forEach(i=>genres_(i).forEach(g=>{
+    const k=g.toLowerCase();
+    if(!map[k]) map[k]={name:g, count:0};
+    map[k].count++;
+  }));
+  return Object.keys(map).map(k=>map[k]).sort((a,b)=>a.name.localeCompare(b.name));
+}
+function toggleGenreFilter(btn){
+  const g=btn.getAttribute('data-genre');
+  if(g===null){ genreFilter=[]; }
+  else {
+    const at=genreFilter.findIndex(x=>x.toLowerCase()===g.toLowerCase());
+    if(at>=0) genreFilter.splice(at,1); else genreFilter.push(g);
+  }
+  renderCollection();
+}
+function toggleGenreMatch(){ genreMatch = genreMatch==='all' ? 'any' : 'all'; renderCollection(); }
+function renderGenreFilters_(){
+  const row=document.getElementById('genreFilters'); if(!row) return;
+  const genres=allGenres_();
+  // Drop selections that no longer exist, as with tags.
+  genreFilter=genreFilter.filter(g=>genres.some(x=>x.name.toLowerCase()===g.toLowerCase()));
+  if(!genres.length){ row.style.display='none'; row.innerHTML=''; return; }
+  const keep=row.scrollLeft;
+  let h='<button class="'+(genreFilter.length?'':'on')+'" onclick="toggleGenreFilter(this)">Any genre</button>';
+  if(genreFilter.length>=2){
+    h+='<button class="match" onclick="toggleGenreMatch()">'+(genreMatch==='all'?'Has all':'Has any')+' &#8646;</button>';
+  }
+  genres.forEach(x=>{
+    const on=genreFilter.some(g=>g.toLowerCase()===x.name.toLowerCase());
+    h+='<button class="'+(on?'on':'')+'" data-genre="'+esc(x.name)+'" onclick="toggleGenreFilter(this)">'+
+       esc(x.name)+'<span class="cnt">'+x.count+'</span></button>';
+  });
+  row.innerHTML=h; row.style.display='flex'; row.scrollLeft=keep;
+}
+
 // Set filters programmatically (used when tapping an analytics tile).
 function applyFilters(f, t, fmt){
-  filter=f; typeFilter=t; fmtFilter=fmt; tagFilter=[]; tagMatch='all';
+  filter=f; typeFilter=t; fmtFilter=fmt; tagFilter=[]; tagMatch='all'; genreFilter=[]; genreMatch='all';
   document.getElementById('filterText').value='';
   document.querySelectorAll('.filters button[data-f]').forEach(b=>b.classList.toggle('on', b.dataset.f===f));
   document.querySelectorAll('.filters button[data-t]').forEach(b=>b.classList.toggle('on', b.dataset.t===t));
@@ -538,7 +592,7 @@ function applyFilters(f, t, fmt){
 }
 
 function renderCollection(){
-  renderTagFilters_();
+  renderGenreFilters_(); renderTagFilters_();
   const q=(document.getElementById('filterText').value||'').toLowerCase();
   const box=document.getElementById('collList'); box.innerHTML='';
   // Search box matches the title OR any tag.
@@ -551,6 +605,9 @@ function renderCollection(){
   if(filter==='watched') list=list.filter(i=>i.watched);
   if(typeFilter!=='all') list=list.filter(i=>i.type===typeFilter);
   if(fmtFilter!=='all') list=list.filter(i=>i.format===fmtFilter);
+  if(genreFilter.length){
+    list=list.filter(i=> genreMatch==='any' ? genreFilter.some(g=>hasGenre_(i,g)) : genreFilter.every(g=>hasGenre_(i,g)));
+  }
   if(tagFilter.length){
     list=list.filter(i=> tagMatch==='any' ? tagFilter.some(t=>hasTag_(i,t)) : tagFilter.every(t=>hasTag_(i,t)));
   }
